@@ -188,13 +188,26 @@ class qa_html_theme_layer extends qa_html_theme_base
 					$html .= '<a href="' . qa_path_html($basePath, array_diff_key($params, $userFilters)) . '" class="qffb-btn qffb-user-clear" style="' . $btnStyle . '">Clear</a>';
 				}
 				$html .= '</form>';
-				// users involved in flagged posts (authors + flaggers), busiest first
-				$handles = qa_db_read_all_assoc(qa_db_query_sub(
-					"SELECT u.handle, SUM(x.n) n FROM (SELECT userid, COUNT(*) n FROM ^posts WHERE flagcount>0 AND type IN ('Q','A','C') GROUP BY userid"
-					. ' UNION ALL SELECT v.userid, COUNT(*) FROM ^uservotes v JOIN ^posts p ON p.postid=v.postid WHERE v.flag>0 AND p.flagcount>0 GROUP BY v.userid) x'
-					. ' JOIN ^users u ON u.userid=x.userid GROUP BY u.handle ORDER BY n DESC, u.handle'
-				));
-				$html .= '<script>var qffbUsers=' . json_encode(array_map(function ($r) { return [$r['handle'], (int)$r['n']]; }, $handles), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>';
+				// flagged-post counts per user for each mode, under the other active filters
+				$fw = "FROM ^posts WHERE flagcount>0 AND type IN ('Q','A','C')" . qa_filtertags_flagged_where($params, ['filter_user']);
+				$counts = [
+					'post' => "SELECT userid, COUNT(*) n $fw GROUP BY userid",
+					'flag' => "SELECT v.userid, COUNT(*) n FROM ^uservotes v WHERE v.flag>0 AND v.postid IN (SELECT postid $fw) GROUP BY v.userid",
+					'question' => "SELECT q.userid, COUNT(*) n FROM (SELECT IF(LEFT(^posts.type,1)='Q', ^posts.postid, (SELECT IF(LEFT(pp.type,1)='Q', pp.postid, pp.parentid) FROM ^posts pp WHERE pp.postid=^posts.parentid)) qid $fw) s"
+						. ' JOIN ^posts q ON q.postid=s.qid GROUP BY q.userid',
+				];
+				$byUser = [];
+				foreach ($counts as $mode => $sql) {
+					foreach (qa_db_read_all_assoc(qa_db_query_sub($sql)) as $r) {
+						if ($r['userid'] !== null) $byUser[(int)$r['userid']][$mode] = (int)$r['n'];
+					}
+				}
+				$names = $byUser ? qa_db_read_all_assoc(qa_db_query_sub('SELECT userid, handle FROM ^users WHERE userid IN (#)', array_keys($byUser)), 'userid', 'handle') : [];
+				$users = [];
+				foreach ($byUser as $uid => $c) {
+					if (isset($names[$uid])) $users[] = [$names[$uid], $c + ['question' => 0, 'post' => 0, 'flag' => 0]];
+				}
+				$html .= '<script>var qffbUsers=' . json_encode($users, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>';
 				$html .= <<<'JS'
 <script>
 (function () {
@@ -241,19 +254,21 @@ class qa_html_theme_layer extends qa_html_theme_base
 		input.focus();
 	}
 	function suggest() {
-		var t = input.value.trim().toLowerCase(), pre = [], mid = [];
+		var t = input.value.trim().toLowerCase(), pre = [], mid = [], mode = form.filter_umode.value || 'question';
 		qffbUsers.forEach(function (u) {
-			if (selected.indexOf(u[0]) >= 0) return;
+			if (selected.indexOf(u[0]) >= 0 || !u[1][mode]) return;
 			var p = u[0].toLowerCase().indexOf(t);
 			if (p === 0) pre.push(u); else if (p > 0) mid.push(u);
 		});
-		var list = pre.concat(mid).slice(0, 30);
+		var byCount = function (a, b) { return b[1][mode] - a[1][mode] || a[0].localeCompare(b[0]); };
+		var list = pre.sort(byCount).concat(mid.sort(byCount)).slice(0, 30);
 		dd.innerHTML = list.map(function (u, i) {
 			return '<div class="qffb-dd-item' + (i === 0 ? ' on' : '') + '" data-h="' + esc(u[0]) + '" style="padding:6px 10px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;">'
-				+ '<span>' + esc(u[0]) + '</span><span style="opacity:.6">' + u[1] + '</span></div>';
+				+ '<span>' + esc(u[0]) + '</span><span style="opacity:.6">' + u[1][mode] + '</span></div>';
 		}).join('');
 		dd.style.display = list.length && document.activeElement === input ? 'block' : 'none';
 	}
+	form.filter_umode.addEventListener('change', function () { input.focus(); suggest(); });
 	function move(d) {
 		var items = dd.querySelectorAll('.qffb-dd-item'), cur = dd.querySelector('.qffb-dd-item.on'), i = Array.prototype.indexOf.call(items, cur);
 		if (!items.length) return;
