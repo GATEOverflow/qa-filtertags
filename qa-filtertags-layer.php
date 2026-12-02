@@ -117,6 +117,10 @@ class qa_html_theme_layer extends qa_html_theme_base
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar a.qffb-btn:hover{background:#2e2e42!important;}';
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar a.qffb-btn.qffb-active{background:#1a237e!important;color:#fff!important;border-color:#3949ab!important;}';
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar .qffb-handle{background:#16161f!important;border-color:#4a4a5a!important;color:#ddd!important;}';
+			$html .= '.qffb-dd-item:hover,.qffb-dd-item.on{background:#e3f2fd;}';
+			$html .= '[data-theme="dark"] .qffb-picker,[data-theme="dark"] .qffb-dd{background:#16161f!important;border-color:#4a4a5a!important;color:#ddd;}';
+			$html .= '[data-theme="dark"] .qffb-dd-item:hover,[data-theme="dark"] .qffb-dd-item.on{background:#2a2a3e;}';
+			$html .= '[data-theme="dark"] .qffb-chip{background:#283593!important;color:#e8eaf6!important;}';
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar button.qffb-btn{color:#ccc!important;border-color:#4a4a5a!important;}';
 			$html .= '[data-theme="dark"] .qffb-user-item{color:#ddd;}';
 			$html .= '</style>';
@@ -175,22 +179,121 @@ class qa_html_theme_layer extends qa_html_theme_base
 					$html .= '<option value="' . $mode . '"' . (($params['filter_umode'] ?? 'question') === $mode ? ' selected' : '') . '>' . $label . '</option>';
 				}
 				$html .= '</select>';
-				$html .= '<input type="text" class="qffb-handle" name="filter_user" value="' . qa_html($params['filter_user'] ?? '') . '" placeholder="handles, comma separated" list="qffb-handles" autocomplete="off" style="' . $fieldStyle . 'width:240px;">';
+				$html .= '<input type="hidden" name="filter_user" value="' . qa_html($params['filter_user'] ?? '') . '">';
+				$html .= '<div class="qffb-picker" style="position:relative;display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-width:260px;max-width:520px;' . $fieldStyle . 'background:#fff;cursor:text;">'
+					. '<input type="text" class="qffb-picker-input" placeholder="type a user…" autocomplete="off" style="border:none;outline:none;flex:1;min-width:110px;font-size:1em;background:transparent;color:inherit;">'
+					. '<div class="qffb-dd" style="display:none;position:absolute;left:0;top:100%;margin-top:2px;width:100%;max-height:260px;overflow-y:auto;background:#fff;border:1px solid #ccc;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.15);z-index:50;"></div></div>';
 				$html .= '<button type="submit" class="qffb-btn" style="' . $btnStyle . 'background:none;">Apply</button>';
 				if (array_intersect_key($params, $userFilters)) {
-					$html .= '<a href="' . qa_path_html($basePath, array_diff_key($params, $userFilters)) . '" class="qffb-btn" style="' . $btnStyle . '">Clear</a>';
+					$html .= '<a href="' . qa_path_html($basePath, array_diff_key($params, $userFilters)) . '" class="qffb-btn qffb-user-clear" style="' . $btnStyle . '">Clear</a>';
 				}
-				$handles = qa_db_read_all_values(qa_db_query_sub(
-					"SELECT DISTINCT u.handle FROM ^users u WHERE u.userid IN (SELECT userid FROM ^posts WHERE flagcount>0 AND type IN ('Q','A','C'))"
-					. ' OR u.userid IN (SELECT v.userid FROM ^uservotes v JOIN ^posts p ON p.postid=v.postid WHERE v.flag>0 AND p.flagcount>0) ORDER BY u.handle'
+				$html .= '</form>';
+				// users involved in flagged posts (authors + flaggers), busiest first
+				$handles = qa_db_read_all_assoc(qa_db_query_sub(
+					"SELECT u.handle, SUM(x.n) n FROM (SELECT userid, COUNT(*) n FROM ^posts WHERE flagcount>0 AND type IN ('Q','A','C') GROUP BY userid"
+					. ' UNION ALL SELECT v.userid, COUNT(*) FROM ^uservotes v JOIN ^posts p ON p.postid=v.postid WHERE v.flag>0 AND p.flagcount>0 GROUP BY v.userid) x'
+					. ' JOIN ^users u ON u.userid=x.userid GROUP BY u.handle ORDER BY n DESC, u.handle'
 				));
-				// suggestions complete the handle after the last comma
-				$html .= '<datalist id="qffb-handles"></datalist></form>';
-				$html .= '<script>(function(){var hs=' . json_encode(array_values($handles), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';'
-					. 'var inp=document.querySelector(".qa-flagged-filter-bar input[name=filter_user]"),dl=document.getElementById("qffb-handles");if(!inp||!dl)return;'
-					. 'function fill(){var v=inp.value,i=v.lastIndexOf(","),pre=i<0?"":v.slice(0,i+1)+" ",t=v.slice(i+1).trim().toLowerCase();dl.innerHTML="";var n=0;'
-					. 'for(var k=0;k<hs.length&&n<50;k++){if(hs[k].toLowerCase().indexOf(t)===0){var o=document.createElement("option");o.value=pre+hs[k];dl.appendChild(o);n++;}}}'
-					. 'inp.addEventListener("input",fill);fill();})();</script>';
+				$html .= '<script>var qffbUsers=' . json_encode(array_map(function ($r) { return [$r['handle'], (int)$r['n']]; }, $handles), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>';
+				$html .= <<<'JS'
+<script>
+(function () {
+	var KEY = 'qa_flagged_userfilter';
+	var form = document.querySelector('.qa-flagged-filter-bar .qffb-picker') && document.querySelector('.qa-flagged-filter-bar .qffb-picker').closest('form');
+	if (!form) return;
+	var hidden = form.querySelector('input[name=filter_user]'), picker = form.querySelector('.qffb-picker'),
+		input = picker.querySelector('.qffb-picker-input'), dd = picker.querySelector('.qffb-dd');
+	var selected = hidden.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+
+	// restore the saved selection when the page is opened without one
+	var params = new URLSearchParams(location.search);
+	try {
+		var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+		if (!params.get('filter_user') && saved && saved.u) {
+			params.set('filter_user', saved.u);
+			saved.m ? params.set('filter_umode', saved.m) : params.delete('filter_umode');
+			saved.x ? params.set('filter_uexclude', saved.x) : params.delete('filter_uexclude');
+			params.delete('start');
+			location.replace(location.pathname + '?' + params.toString());
+			return;
+		}
+	} catch (e) {}
+
+	function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
+	function render() {
+		picker.querySelectorAll('.qffb-chip').forEach(function (c) { c.remove(); });
+		selected.forEach(function (h, i) {
+			var chip = document.createElement('span');
+			chip.className = 'qffb-chip';
+			chip.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:12px;background:#e8eaf6;color:#1a237e;font-size:.95em;';
+			chip.innerHTML = esc(h) + ' <a href="#" title="Remove" style="text-decoration:none;color:inherit;font-weight:bold;">&times;</a>';
+			chip.querySelector('a').onclick = function (e) { e.preventDefault(); selected.splice(i, 1); render(); };
+			picker.insertBefore(chip, input);
+		});
+		hidden.value = selected.join(',');
+	}
+	function add(h) {
+		h = h.trim();
+		if (h && selected.indexOf(h) < 0) selected.push(h);
+		input.value = '';
+		render();
+		suggest();
+		input.focus();
+	}
+	function suggest() {
+		var t = input.value.trim().toLowerCase(), pre = [], mid = [];
+		qffbUsers.forEach(function (u) {
+			if (selected.indexOf(u[0]) >= 0) return;
+			var p = u[0].toLowerCase().indexOf(t);
+			if (p === 0) pre.push(u); else if (p > 0) mid.push(u);
+		});
+		var list = pre.concat(mid).slice(0, 30);
+		dd.innerHTML = list.map(function (u, i) {
+			return '<div class="qffb-dd-item' + (i === 0 ? ' on' : '') + '" data-h="' + esc(u[0]) + '" style="padding:6px 10px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;">'
+				+ '<span>' + esc(u[0]) + '</span><span style="opacity:.6">' + u[1] + '</span></div>';
+		}).join('');
+		dd.style.display = list.length && document.activeElement === input ? 'block' : 'none';
+	}
+	function move(d) {
+		var items = dd.querySelectorAll('.qffb-dd-item'), cur = dd.querySelector('.qffb-dd-item.on'), i = Array.prototype.indexOf.call(items, cur);
+		if (!items.length) return;
+		if (cur) cur.classList.remove('on');
+		var next = items[Math.max(0, Math.min(items.length - 1, i + d))];
+		next.classList.add('on');
+		next.scrollIntoView({block: 'nearest'});
+	}
+	picker.addEventListener('click', function () { input.focus(); });
+	input.addEventListener('focus', suggest);
+	input.addEventListener('input', suggest);
+	input.addEventListener('blur', function () { setTimeout(function () { dd.style.display = 'none'; }, 150); });
+	input.addEventListener('keydown', function (e) {
+		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }
+		else if (e.key === 'Enter' || e.key === ',' || e.key === 'Tab') {
+			var on = dd.style.display !== 'none' && dd.querySelector('.qffb-dd-item.on');
+			if (on || input.value.trim()) { e.preventDefault(); add(on ? on.getAttribute('data-h') : input.value); }
+			else if (e.key === 'Enter') { e.preventDefault(); form.requestSubmit ? form.requestSubmit() : form.submit(); }
+		} else if (e.key === 'Backspace' && !input.value && selected.length) { selected.pop(); render(); suggest(); }
+	});
+	dd.addEventListener('mousedown', function (e) {
+		var item = e.target.closest('.qffb-dd-item');
+		if (item) { e.preventDefault(); add(item.getAttribute('data-h')); }
+	});
+	form.addEventListener('submit', function () {
+		if (input.value.trim()) add(input.value);
+		try {
+			if (selected.length) {
+				localStorage.setItem(KEY, JSON.stringify({u: hidden.value, m: form.filter_umode.value, x: form.filter_uexclude.value}));
+			} else {
+				localStorage.removeItem(KEY);
+			}
+		} catch (e) {}
+	});
+	var clear = form.querySelector('.qffb-user-clear');
+	if (clear) clear.addEventListener('click', function () { try { localStorage.removeItem(KEY); } catch (e) {} });
+	render();
+})();
+</script>
+JS;
 
 				$html .= '<div style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">';
 				$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Sort:</span>';
