@@ -83,6 +83,10 @@ class qa_html_theme_layer extends qa_html_theme_base
 			if ($currentType) $params['filter_type'] = $currentType;
 			if ($currentReason) $params['filter_reason'] = $currentReason;
 			if (!empty($excludeUserIds)) $params['filter_exclude_users'] = implode(',', $excludeUserIds);
+			$userFilters = ['filter_user' => 'Posted by', 'filter_flagger' => 'Flagged by', 'filter_quser' => 'Question by', 'filter_exclude_quser' => 'Not on questions by'];
+			foreach ($userFilters as $key => $label) {
+				if ($isAdminFlagged && trim((string)qa_get($key)) !== '') $params[$key] = trim((string)qa_get($key));
+			}
 			$sorts = qa_filtertags_flagged_sorts();
 			$currentSort = isset($sorts[qa_get('sort')]) && $isAdminFlagged ? qa_get('sort') : '';
 			if ($currentSort) $params['sort'] = $currentSort;
@@ -127,6 +131,8 @@ class qa_html_theme_layer extends qa_html_theme_base
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar a.qffb-btn.qffb-active{background:#1a237e!important;color:#fff!important;border-color:#3949ab!important;}';
 			$html .= '[data-theme="dark"] #qffb-user-list{background:#16161f!important;border-color:#3a3a4a!important;color:#ddd;}';
 			$html .= '[data-theme="dark"] #qffb-user-search{background:#16161f!important;border-color:#4a4a5a!important;color:#ddd!important;}';
+			$html .= '[data-theme="dark"] .qa-flagged-filter-bar .qffb-handle{background:#16161f!important;border-color:#4a4a5a!important;color:#ddd!important;}';
+			$html .= '[data-theme="dark"] .qa-flagged-filter-bar button.qffb-btn{color:#ccc!important;border-color:#4a4a5a!important;}';
 			$html .= '[data-theme="dark"] .qffb-user-item{color:#ddd;}';
 			$html .= '</style>';
 
@@ -171,6 +177,28 @@ class qa_html_theme_layer extends qa_html_theme_base
 			$html .= '</div>';
 
 			if ($isAdminFlagged) {
+				$html .= '<form method="get" action="' . qa_path_html($basePath) . '" style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">';
+				$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Users:</span>';
+				foreach (array_diff_key($params, $userFilters) as $k => $v) {
+					$html .= '<input type="hidden" name="' . qa_html($k) . '" value="' . qa_html($v) . '">';
+				}
+				foreach ($userFilters as $key => $label) {
+					$html .= '<input type="text" class="qffb-handle" name="' . $key . '" value="' . qa_html($params[$key] ?? '') . '" placeholder="' . $label . '" title="' . $label . ' (user handle)" list="qffb-handles" autocomplete="off" style="padding:5px 10px;border:1px solid #ccc;border-radius:6px;font-size:.82em;width:150px;">';
+				}
+				$html .= '<button type="submit" class="qffb-btn" style="' . $btnStyle . 'background:none;">Apply</button>';
+				if (array_intersect_key($params, $userFilters)) {
+					$html .= '<a href="' . qa_path_html($basePath, array_diff_key($params, $userFilters)) . '" class="qffb-btn" style="' . $btnStyle . '">Clear</a>';
+				}
+				$handles = qa_db_read_all_values(qa_db_query_sub(
+					"SELECT DISTINCT u.handle FROM ^users u WHERE u.userid IN (SELECT userid FROM ^posts WHERE flagcount>0 AND type IN ('Q','A','C'))"
+					. ' OR u.userid IN (SELECT v.userid FROM ^uservotes v JOIN ^posts p ON p.postid=v.postid WHERE v.flag>0 AND p.flagcount>0) ORDER BY u.handle'
+				));
+				$html .= '<datalist id="qffb-handles">';
+				foreach ($handles as $h) {
+					$html .= '<option value="' . qa_html($h) . '">';
+				}
+				$html .= '</datalist></form>';
+
 				$html .= '<div style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">';
 				$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Sort:</span>';
 				$p = $params;
@@ -222,7 +250,7 @@ class qa_html_theme_layer extends qa_html_theme_base
 			$this->output($html);
 
 			// Fix pagination for admin/flagged only (uses cached count; user page computes its own)
-			if ($isAdminFlagged && ($currentPublic || $currentType || $currentReason || !empty($excludeUserIds) || $currentSort)) {
+			if ($isAdminFlagged && ($currentPublic || $currentType || $currentReason || !empty($excludeUserIds) || $currentSort || array_intersect_key($params, $userFilters))) {
 				$this->_flagged_filter_params = $params;
 			}
 		}

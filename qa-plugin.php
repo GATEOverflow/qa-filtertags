@@ -50,6 +50,26 @@
 		if ($ids && !in_array('filter_exclude_users', $skip, true)) {
 			$w[] = 'IFNULL(userid,0) NOT IN (' . implode(',', $ids) . ')';
 		}
+		// handle-based filters; an unknown handle matches nothing (or excludes nothing)
+		$qid = "IF(LEFT(^posts.type,1)='Q', ^posts.postid, (SELECT IF(LEFT(pp.type,1)='Q', pp.postid, pp.parentid) FROM ^posts pp WHERE pp.postid=^posts.parentid))";
+		$byUser = [
+			'filter_user' => '^posts.userid = %d',
+			'filter_flagger' => '^posts.postid IN (SELECT fv.postid FROM ^uservotes fv WHERE fv.userid = %d AND fv.flag > 0)',
+			'filter_quser' => "$qid IN (SELECT qq.postid FROM ^posts qq WHERE qq.userid = %d AND LEFT(qq.type,1)='Q')",
+			'filter_exclude_quser' => "$qid NOT IN (SELECT qq.postid FROM ^posts qq WHERE qq.userid = %d AND LEFT(qq.type,1)='Q')",
+		];
+		foreach ($byUser as $key => $sql) {
+			$handle = trim((string)($params[$key] ?? ''));
+			if ($handle === '' || in_array($key, $skip, true)) {
+				continue;
+			}
+			$uid = qa_db_read_one_value(qa_db_query_sub('SELECT userid FROM ^users WHERE handle = $', $handle), true);
+			if ($uid !== null) {
+				$w[] = sprintf($sql, (int)$uid);
+			} elseif ($key !== 'filter_exclude_quser') {
+				$w[] = '0';
+			}
+		}
 		return $w ? ' AND ' . implode(' AND ', $w) : '';
 	}
 
