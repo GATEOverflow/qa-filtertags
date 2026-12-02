@@ -83,9 +83,11 @@ class qa_html_theme_layer extends qa_html_theme_base
 			if ($currentType) $params['filter_type'] = $currentType;
 			if ($currentReason) $params['filter_reason'] = $currentReason;
 			if (!empty($excludeUserIds)) $params['filter_exclude_users'] = implode(',', $excludeUserIds);
-			$userFilters = ['filter_user' => 'Posted by', 'filter_flagger' => 'Flagged by', 'filter_quser' => 'Question by', 'filter_exclude_quser' => 'Not on questions by'];
-			foreach ($userFilters as $key => $label) {
-				if ($isAdminFlagged && trim((string)qa_get($key)) !== '') $params[$key] = trim((string)qa_get($key));
+			$userFilters = ['filter_user' => 1, 'filter_umode' => 1, 'filter_uexclude' => 1];
+			if ($isAdminFlagged && trim((string)qa_get('filter_user')) !== '') {
+				$params['filter_user'] = trim((string)qa_get('filter_user'));
+				if (in_array(qa_get('filter_umode'), ['post', 'flag'], true)) $params['filter_umode'] = qa_get('filter_umode');
+				if (qa_get('filter_uexclude')) $params['filter_uexclude'] = '1';
 			}
 			$sorts = qa_filtertags_flagged_sorts();
 			$currentSort = isset($sorts[qa_get('sort')]) && $isAdminFlagged ? qa_get('sort') : '';
@@ -178,13 +180,19 @@ class qa_html_theme_layer extends qa_html_theme_base
 
 			if ($isAdminFlagged) {
 				$html .= '<form method="get" action="' . qa_path_html($basePath) . '" style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">';
-				$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Users:</span>';
+				$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">User:</span>';
 				foreach (array_diff_key($params, $userFilters) as $k => $v) {
 					$html .= '<input type="hidden" name="' . qa_html($k) . '" value="' . qa_html($v) . '">';
 				}
-				foreach ($userFilters as $key => $label) {
-					$html .= '<input type="text" class="qffb-handle" name="' . $key . '" value="' . qa_html($params[$key] ?? '') . '" placeholder="' . $label . '" title="' . $label . ' (user handle)" list="qffb-handles" autocomplete="off" style="padding:5px 10px;border:1px solid #ccc;border-radius:6px;font-size:.82em;width:150px;">';
+				$fieldStyle = 'padding:5px 8px;border:1px solid #ccc;border-radius:6px;font-size:.82em;';
+				$html .= '<select name="filter_uexclude" class="qffb-handle" style="' . $fieldStyle . '">'
+					. '<option value="">Show only</option><option value="1"' . (!empty($params['filter_uexclude']) ? ' selected' : '') . '>Exclude</option></select>';
+				$html .= '<select name="filter_umode" class="qffb-handle" style="' . $fieldStyle . '">';
+				foreach (['question' => 'posts on questions by', 'post' => 'posts by', 'flag' => 'posts flagged by'] as $mode => $label) {
+					$html .= '<option value="' . $mode . '"' . (($params['filter_umode'] ?? 'question') === $mode ? ' selected' : '') . '>' . $label . '</option>';
 				}
+				$html .= '</select>';
+				$html .= '<input type="text" class="qffb-handle" name="filter_user" value="' . qa_html($params['filter_user'] ?? '') . '" placeholder="user handle" list="qffb-handles" autocomplete="off" style="' . $fieldStyle . 'width:160px;">';
 				$html .= '<button type="submit" class="qffb-btn" style="' . $btnStyle . 'background:none;">Apply</button>';
 				if (array_intersect_key($params, $userFilters)) {
 					$html .= '<a href="' . qa_path_html($basePath, array_diff_key($params, $userFilters)) . '" class="qffb-btn" style="' . $btnStyle . '">Clear</a>';
