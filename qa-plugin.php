@@ -46,17 +46,18 @@
 				$w[] = 'postid IN (SELECT postid FROM ^flagreasons WHERE reasonid=' . (int)$reason . ')';
 			}
 		}
-		// user filter: one handle matched as question owner (default), post author or flagger; an unknown handle matches nothing
-		$handle = trim((string)($params['filter_user'] ?? ''));
-		if ($handle !== '' && !in_array('filter_user', $skip, true)) {
-			$uid = (int)qa_db_read_one_value(qa_db_query_sub('SELECT userid FROM ^users WHERE handle = $', $handle), true);
+		// user filter: comma-separated handles matched as question owner (default), post author or flagger; unknown handles match nothing
+		$handles = array_filter(array_map('trim', explode(',', (string)($params['filter_user'] ?? ''))), 'strlen');
+		if ($handles && !in_array('filter_user', $skip, true)) {
+			$uids = array_map('intval', qa_db_read_all_values(qa_db_query_sub('SELECT userid FROM ^users WHERE handle IN ($)', array_values($handles))));
+			$uid = implode(',', $uids);
 			$qid = "IF(LEFT(^posts.type,1)='Q', ^posts.postid, (SELECT IF(LEFT(pp.type,1)='Q', pp.postid, pp.parentid) FROM ^posts pp WHERE pp.postid=^posts.parentid))";
 			$modes = [
-				'question' => "$qid IN (SELECT qq.postid FROM ^posts qq WHERE qq.userid = $uid AND LEFT(qq.type,1)='Q')",
-				'post' => "IFNULL(^posts.userid,0) = $uid",
-				'flag' => "^posts.postid IN (SELECT fv.postid FROM ^uservotes fv WHERE fv.userid = $uid AND fv.flag > 0)",
+				'question' => "$qid IN (SELECT qq.postid FROM ^posts qq WHERE qq.userid IN ($uid) AND LEFT(qq.type,1)='Q')",
+				'post' => "IFNULL(^posts.userid,0) IN ($uid)",
+				'flag' => "^posts.postid IN (SELECT fv.postid FROM ^uservotes fv WHERE fv.userid IN ($uid) AND fv.flag > 0)",
 			];
-			$cond = $uid ? ($modes[$params['filter_umode'] ?? ''] ?? $modes['question']) : '0';
+			$cond = $uids ? ($modes[$params['filter_umode'] ?? ''] ?? $modes['question']) : '0';
 			$w[] = !empty($params['filter_uexclude']) ? "NOT ($cond)" : $cond;
 		}
 		return $w ? ' AND ' . implode(' AND ', $w) : '';

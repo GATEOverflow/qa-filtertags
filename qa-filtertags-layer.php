@@ -147,7 +147,7 @@ class qa_html_theme_layer extends qa_html_theme_base
 			// Row 3: Flag reason filter
 			$reasons = [
 				1 => 'Quality', 2 => 'Spam', 3 => 'Rude',
-				4 => 'Needs Edit', 5 => 'Duplicate', 6 => 'Copied', 7 => 'Prohibited'
+				4 => 'Needs Edit', 5 => 'Duplicate', 6 => 'Copied', 7 => 'Prohibited', 100 => 'Not Wrong'
 			];
 			$html .= '<div style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">';
 			$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Reason:</span>';
@@ -175,7 +175,7 @@ class qa_html_theme_layer extends qa_html_theme_base
 					$html .= '<option value="' . $mode . '"' . (($params['filter_umode'] ?? 'question') === $mode ? ' selected' : '') . '>' . $label . '</option>';
 				}
 				$html .= '</select>';
-				$html .= '<input type="text" class="qffb-handle" name="filter_user" value="' . qa_html($params['filter_user'] ?? '') . '" placeholder="user handle" list="qffb-handles" autocomplete="off" style="' . $fieldStyle . 'width:160px;">';
+				$html .= '<input type="text" class="qffb-handle" name="filter_user" value="' . qa_html($params['filter_user'] ?? '') . '" placeholder="handles, comma separated" list="qffb-handles" autocomplete="off" style="' . $fieldStyle . 'width:240px;">';
 				$html .= '<button type="submit" class="qffb-btn" style="' . $btnStyle . 'background:none;">Apply</button>';
 				if (array_intersect_key($params, $userFilters)) {
 					$html .= '<a href="' . qa_path_html($basePath, array_diff_key($params, $userFilters)) . '" class="qffb-btn" style="' . $btnStyle . '">Clear</a>';
@@ -184,11 +184,13 @@ class qa_html_theme_layer extends qa_html_theme_base
 					"SELECT DISTINCT u.handle FROM ^users u WHERE u.userid IN (SELECT userid FROM ^posts WHERE flagcount>0 AND type IN ('Q','A','C'))"
 					. ' OR u.userid IN (SELECT v.userid FROM ^uservotes v JOIN ^posts p ON p.postid=v.postid WHERE v.flag>0 AND p.flagcount>0) ORDER BY u.handle'
 				));
-				$html .= '<datalist id="qffb-handles">';
-				foreach ($handles as $h) {
-					$html .= '<option value="' . qa_html($h) . '">';
-				}
-				$html .= '</datalist></form>';
+				// suggestions complete the handle after the last comma
+				$html .= '<datalist id="qffb-handles"></datalist></form>';
+				$html .= '<script>(function(){var hs=' . json_encode(array_values($handles), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';'
+					. 'var inp=document.querySelector(".qa-flagged-filter-bar input[name=filter_user]"),dl=document.getElementById("qffb-handles");if(!inp||!dl)return;'
+					. 'function fill(){var v=inp.value,i=v.lastIndexOf(","),pre=i<0?"":v.slice(0,i+1)+" ",t=v.slice(i+1).trim().toLowerCase();dl.innerHTML="";var n=0;'
+					. 'for(var k=0;k<hs.length&&n<50;k++){if(hs[k].toLowerCase().indexOf(t)===0){var o=document.createElement("option");o.value=pre+hs[k];dl.appendChild(o);n++;}}}'
+					. 'inp.addEventListener("input",fill);fill();})();</script>';
 
 				$html .= '<div style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">';
 				$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Sort:</span>';
