@@ -32,49 +32,19 @@ $pageSize = (int)qa_opt('page_size_qs');
 
 $qa_filtertags_selectspec = qa_db_flagged_post_qs_selectspec($userid, $start, true, $pageSize);
 
-// Apply this plugin's admin/flagged filter toolbar (Visibility / Type / Reason / Exclude Users)
-// to the inner subquery that actually selects which flagged posts are returned.
-$qa_filtertags_filters = [];
-
-if (qa_get('filter_public')) {
-	$globalTags = qa_opt('qa-filtertags-global');
-	if (!empty($globalTags)) {
-		$tags = array_map('trim', explode(',', $globalTags));
-		$escaped = implode("','", array_map('qa_db_escape_string', $tags));
-		// Exclude posts whose parent question has any global filter tag
-		$qa_filtertags_filters[] = "(CASE WHEN LEFT(^posts.type,1)='Q' THEN ^posts.postid ELSE ^posts.parentid END) NOT IN ("
-			. "SELECT pt.postid FROM ^posttags pt JOIN ^words wd ON pt.wordid=wd.wordid WHERE wd.word IN ('" . $escaped . "')"
-			. ")";
-	}
-}
-
-$qa_filtertags_posttype = qa_get('filter_type');
-if ($qa_filtertags_posttype && in_array($qa_filtertags_posttype, ['Q', 'A', 'C'])) {
-	$qa_filtertags_filters[] = "LEFT(^posts.type,1)='" . $qa_filtertags_posttype . "'";
-}
-
-$qa_filtertags_reasonid = qa_get('filter_reason');
-if ($qa_filtertags_reasonid === 'none') {
-	$qa_filtertags_filters[] = "^posts.postid NOT IN (SELECT postid FROM ^flagreasons)";
-} elseif ($qa_filtertags_reasonid && is_numeric($qa_filtertags_reasonid) && (int)$qa_filtertags_reasonid >= 1 && (int)$qa_filtertags_reasonid <= 7) {
-	$qa_filtertags_filters[] = "^posts.postid IN (SELECT postid FROM ^flagreasons WHERE reasonid=" . (int)$qa_filtertags_reasonid . ")";
-}
-
-$qa_filtertags_excludeusers = qa_get('filter_exclude_users');
-if ($qa_filtertags_excludeusers) {
-	$qa_filtertags_excludeids = array_filter(array_map('intval', explode(',', $qa_filtertags_excludeusers)));
-	if (!empty($qa_filtertags_excludeids)) {
-		$qa_filtertags_filters[] = "^posts.userid NOT IN (" . implode(',', $qa_filtertags_excludeids) . ")";
-	}
-}
-
-if (!empty($qa_filtertags_filters)) {
-	$qa_filtertags_filtersql = ' AND ' . implode(' AND ', $qa_filtertags_filters);
-	$qa_filtertags_selectspec['source'] = str_replace(
-		"WHERE flagcount>0 AND type IN ('Q', 'A', 'C')",
-		"WHERE flagcount>0 AND type IN ('Q', 'A', 'C')" . $qa_filtertags_filtersql,
-		$qa_filtertags_selectspec['source']
-	);
+// Apply this plugin's toolbar filters and sort order inside the subquery that picks the page of flagged posts.
+$qa_filtertags_sorts = qa_filtertags_flagged_sorts();
+$qa_filtertags_sort = $qa_filtertags_sorts[qa_get('sort')] ?? $qa_filtertags_sorts['flags'];
+$qa_filtertags_tail = strpos($qa_filtertags_selectspec['source'], " JOIN (SELECT postid FROM ^posts WHERE flagcount>0");
+if ($qa_filtertags_tail !== false) {
+	$qa_filtertags_dir = $qa_filtertags_sort[2];
+	$qa_filtertags_selectspec['source'] = substr($qa_filtertags_selectspec['source'], 0, $qa_filtertags_tail)
+		. " JOIN (SELECT ^posts.postid, " . $qa_filtertags_sort[1] . " AS sk FROM ^posts WHERE flagcount>0 AND type IN ('Q', 'A', 'C')"
+		. qa_filtertags_flagged_where($_GET)
+		. " ORDER BY sk $qa_filtertags_dir, ^posts.flagcount DESC, ^posts.postid DESC LIMIT #,#) y ON flagposts.postid=y.postid"
+		. " ORDER BY y.sk $qa_filtertags_dir, flagposts.flagcount DESC, y.postid DESC";
+	// keep the SQL order instead of core's in-PHP flagcount sort
+	unset($qa_filtertags_selectspec['sortdesc'], $qa_filtertags_selectspec['sortdesc_2']);
 }
 
 $questions = qa_db_select_with_pending($qa_filtertags_selectspec);

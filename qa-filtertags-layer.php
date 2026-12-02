@@ -83,6 +83,29 @@ class qa_html_theme_layer extends qa_html_theme_base
 			if ($currentType) $params['filter_type'] = $currentType;
 			if ($currentReason) $params['filter_reason'] = $currentReason;
 			if (!empty($excludeUserIds)) $params['filter_exclude_users'] = implode(',', $excludeUserIds);
+			$sorts = qa_filtertags_flagged_sorts();
+			$currentSort = isset($sorts[qa_get('sort')]) && $isAdminFlagged ? qa_get('sort') : '';
+			if ($currentSort) $params['sort'] = $currentSort;
+			// post counts per type / reason under the other active filters (admin/flagged only)
+			$typeCounts = $reasonCounts = [];
+			if ($isAdminFlagged) {
+				$base = "FROM ^posts WHERE flagcount>0 AND type IN ('Q', 'A', 'C')";
+				$typeCounts = qa_db_read_all_assoc(qa_db_query_sub(
+					"SELECT LEFT(type,1) t, COUNT(*) n $base" . qa_filtertags_flagged_where($params, ['filter_type']) . ' GROUP BY t'
+				), 't', 'n');
+				$reasonWhere = qa_filtertags_flagged_where($params, ['filter_reason']);
+				$reasonCounts = qa_db_read_all_assoc(qa_db_query_sub(
+					"SELECT fr.reasonid r, COUNT(DISTINCT fr.postid) n FROM ^flagreasons fr WHERE fr.postid IN (SELECT postid $base$reasonWhere) GROUP BY fr.reasonid"
+				), 'r', 'n');
+				$reasonCounts['none'] = qa_db_read_one_value(qa_db_query_sub(
+					"SELECT COUNT(*) $base$reasonWhere AND postid NOT IN (SELECT postid FROM ^flagreasons)"
+				));
+				$typeCounts[''] = array_sum($typeCounts);
+				$reasonCounts[''] = qa_db_read_one_value(qa_db_query_sub("SELECT COUNT(*) $base$reasonWhere"));
+			}
+			$cnt = function ($counts, $key) {
+				return $counts ? ' <span style="opacity:.7">(' . (int)($counts[$key] ?? 0) . ')</span>' : '';
+			};
 
 			// Base path differs per page
 			if ($isUserFlagged) {
@@ -120,10 +143,10 @@ class qa_html_theme_layer extends qa_html_theme_base
 			$html .= '<div style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">';
 			$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Type:</span>';
 			$p = $params; unset($p['filter_type']);
-			$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . (!$currentType ? ' qffb-active' : '') . '" style="' . $btnStyle . (!$currentType ? $activeStyle : '') . '">All</a>';
+			$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . (!$currentType ? ' qffb-active' : '') . '" style="' . $btnStyle . (!$currentType ? $activeStyle : '') . '">All' . $cnt($typeCounts, '') . '</a>';
 			foreach (['Q' => 'Questions', 'A' => 'Answers', 'C' => 'Comments'] as $code => $label) {
 				$p['filter_type'] = $code;
-				$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . ($currentType === $code ? ' qffb-active' : '') . '" style="' . $btnStyle . ($currentType === $code ? $activeStyle : '') . '">' . $label . '</a>';
+				$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . ($currentType === $code ? ' qffb-active' : '') . '" style="' . $btnStyle . ($currentType === $code ? $activeStyle : '') . '">' . $label . $cnt($typeCounts, $code) . '</a>';
 			}
 			$html .= '</div>';
 
@@ -135,14 +158,27 @@ class qa_html_theme_layer extends qa_html_theme_base
 			$html .= '<div style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">';
 			$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Reason:</span>';
 			$p = $params; unset($p['filter_reason']);
-			$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . (!$currentReason ? ' qffb-active' : '') . '" style="' . $btnStyle . (!$currentReason ? $activeStyle : '') . '">All</a>';
+			$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . (!$currentReason ? ' qffb-active' : '') . '" style="' . $btnStyle . (!$currentReason ? $activeStyle : '') . '">All' . $cnt($reasonCounts, '') . '</a>';
 			foreach ($reasons as $rid => $rlabel) {
 				$p['filter_reason'] = $rid;
-				$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . ((int)$currentReason === $rid ? ' qffb-active' : '') . '" style="' . $btnStyle . ((int)$currentReason === $rid ? $activeStyle : '') . '">' . $rlabel . '</a>';
+				$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . ((int)$currentReason === $rid ? ' qffb-active' : '') . '" style="' . $btnStyle . ((int)$currentReason === $rid ? $activeStyle : '') . '">' . $rlabel . $cnt($reasonCounts, $rid) . '</a>';
 			}
 			$p['filter_reason'] = 'none';
-			$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . ($currentReason === 'none' ? ' qffb-active' : '') . '" style="' . $btnStyle . ($currentReason === 'none' ? $activeStyle : '') . '">No Reason</a>';
+			$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . ($currentReason === 'none' ? ' qffb-active' : '') . '" style="' . $btnStyle . ($currentReason === 'none' ? $activeStyle : '') . '">No Reason' . $cnt($reasonCounts, 'none') . '</a>';
 			$html .= '</div>';
+
+			if ($isAdminFlagged) {
+				$html .= '<div style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">';
+				$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Sort:</span>';
+				$p = $params;
+				foreach ($sorts as $key => $s) {
+					$p['sort'] = $key;
+					if ($key === 'flags') unset($p['sort']);
+					$on = ($currentSort ?: 'flags') === $key;
+					$html .= '<a href="' . qa_path_html($basePath, $p) . '" class="qffb-btn' . ($on ? ' qffb-active' : '') . '" style="' . $btnStyle . ($on ? $activeStyle : '') . '">' . $s[0] . '</a>';
+				}
+				$html .= '</div>';
+			}
 
 			// Row 4: Exclude users (admin/flagged only) - selection persisted in the browser via localStorage
 			if ($isAdminFlagged) {
@@ -183,7 +219,7 @@ class qa_html_theme_layer extends qa_html_theme_base
 			$this->output($html);
 
 			// Fix pagination for admin/flagged only (uses cached count; user page computes its own)
-			if ($isAdminFlagged && ($currentPublic || $currentType || $currentReason || !empty($excludeUserIds))) {
+			if ($isAdminFlagged && ($currentPublic || $currentType || $currentReason || !empty($excludeUserIds) || $currentSort)) {
 				$this->_flagged_filter_params = $params;
 			}
 		}
@@ -197,40 +233,7 @@ class qa_html_theme_layer extends qa_html_theme_base
 		if (qa_request() === 'admin/flagged' && isset($this->_flagged_filter_params) && !empty($this->_flagged_filter_params)) {
 			$filterParams = $this->_flagged_filter_params;
 
-			$where = "flagcount > 0 AND type IN ('Q', 'A', 'C')";
-
-			if (!empty($filterParams['filter_public'])) {
-				$globalTags = qa_opt('qa-filtertags-global');
-				if (!empty($globalTags)) {
-					$tags = array_map('trim', explode(',', $globalTags));
-					$escaped = implode("','", array_map('qa_db_escape_string', $tags));
-					$where .= " AND (CASE WHEN LEFT(type,1)='Q' THEN postid ELSE parentid END) NOT IN ("
-						. "SELECT pt.postid FROM ^posttags pt JOIN ^words wd ON pt.wordid=wd.wordid WHERE wd.word IN ('" . $escaped . "')"
-						. ")";
-				}
-			}
-
-			if (!empty($filterParams['filter_type']) && in_array($filterParams['filter_type'], ['Q', 'A', 'C'])) {
-				$where .= " AND LEFT(type,1)='" . $filterParams['filter_type'] . "'";
-			}
-
-			if (!empty($filterParams['filter_reason'])) {
-				if ($filterParams['filter_reason'] === 'none') {
-					$where .= " AND postid NOT IN (SELECT postid FROM ^flagreasons)";
-				} elseif (is_numeric($filterParams['filter_reason'])) {
-					$rid = (int)$filterParams['filter_reason'];
-					if ($rid >= 1 && $rid <= 7) {
-						$where .= " AND postid IN (SELECT postid FROM ^flagreasons WHERE reasonid=" . $rid . ")";
-					}
-				}
-			}
-
-			if (!empty($filterParams['filter_exclude_users'])) {
-				$userIds = array_filter(array_map('intval', explode(',', $filterParams['filter_exclude_users'])));
-				if (!empty($userIds)) {
-					$where .= " AND userid NOT IN (" . implode(',', $userIds) . ")";
-				}
-			}
+			$where = "flagcount > 0 AND type IN ('Q', 'A', 'C')" . qa_filtertags_flagged_where($filterParams);
 
 			$total = (int)qa_db_read_one_value(qa_db_query_sub("SELECT COUNT(*) FROM ^posts WHERE " . $where), true);
 			$start = qa_get_start();

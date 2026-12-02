@@ -24,6 +24,52 @@
 	qa_register_plugin_module('page', 'qa-filtertags-manage-page.php', 'qa_filtertags_manage_page', 'Filter Tags Manage Page');
 
 	qa_register_plugin_module('page', 'qa-filtertags-flagged-page.php', 'qa_filtertags_flagged_page', 'Filter Tags Flagged Page');
+
+	/** SQL conditions on ^posts (unqualified columns) for the admin/flagged filter params, skipping the named ones. */
+	function qa_filtertags_flagged_where(array $params, array $skip = [])
+	{
+		$w = [];
+		if (!empty($params['filter_public']) && !in_array('filter_public', $skip, true) && ($globalTags = qa_opt('qa-filtertags-global'))) {
+			$escaped = implode("','", array_map('qa_db_escape_string', array_map('trim', explode(',', $globalTags))));
+			$w[] = "(CASE WHEN LEFT(type,1)='Q' THEN postid ELSE parentid END) NOT IN ("
+				. "SELECT pt.postid FROM ^posttags pt JOIN ^words wd ON pt.wordid=wd.wordid WHERE wd.word IN ('" . $escaped . "'))";
+		}
+		$type = $params['filter_type'] ?? '';
+		if (in_array($type, ['Q', 'A', 'C'], true) && !in_array('filter_type', $skip, true)) {
+			$w[] = "LEFT(type,1)='" . $type . "'";
+		}
+		$reason = $params['filter_reason'] ?? '';
+		if (!in_array('filter_reason', $skip, true)) {
+			if ($reason === 'none') {
+				$w[] = 'postid NOT IN (SELECT postid FROM ^flagreasons)';
+			} elseif (is_numeric($reason) && (int)$reason >= 1) {
+				$w[] = 'postid IN (SELECT postid FROM ^flagreasons WHERE reasonid=' . (int)$reason . ')';
+			}
+		}
+		$ids = array_filter(array_map('intval', explode(',', (string)($params['filter_exclude_users'] ?? ''))));
+		if ($ids && !in_array('filter_exclude_users', $skip, true)) {
+			$w[] = 'IFNULL(userid,0) NOT IN (' . implode(',', $ids) . ')';
+		}
+		return $w ? ' AND ' . implode(' AND ', $w) : '';
+	}
+
+	/** Sort options for admin/flagged: key => [label, SQL expression on ^posts, direction]. */
+	function qa_filtertags_flagged_sorts()
+	{
+		$flagDate = "COALESCE((SELECT MAX(fr.created) FROM ^flagreasons fr WHERE fr.postid=^posts.postid),"
+			. " (SELECT MAX(COALESCE(uv.voteupdated, uv.votecreated)) FROM ^uservotes uv WHERE uv.postid=^posts.postid AND uv.flag>0), ^posts.created)";
+		$qDate = "IF(LEFT(^posts.type,1)='Q', ^posts.created, (SELECT IF(LEFT(pp.type,1)='Q', pp.created,"
+			. " (SELECT gp.created FROM ^posts gp WHERE gp.postid=pp.parentid)) FROM ^posts pp WHERE pp.postid=^posts.parentid))";
+		return [
+			'flags' => ['Most flags', '^posts.flagcount', 'DESC'],
+			'flagged_new' => ['Recently flagged', $flagDate, 'DESC'],
+			'flagged_old' => ['Oldest flagged', $flagDate, 'ASC'],
+			'post_new' => ['Newest post', '^posts.created', 'DESC'],
+			'post_old' => ['Oldest post', '^posts.created', 'ASC'],
+			'q_new' => ['Newest question', $qDate, 'DESC'],
+			'q_old' => ['Oldest question', $qDate, 'ASC'],
+		];
+	}
 /*
 	Omit PHP closing tag to help avoid accidental output
 */
