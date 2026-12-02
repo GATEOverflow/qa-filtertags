@@ -51,13 +51,18 @@ class qa_html_theme_layer extends qa_html_theme_base
 		);
 	}
 
-	private function get_flagged_post_users()
+	private function get_flagged_post_users(array $params, array $excludedIds)
 	{
-		$result = qa_db_query_sub(
-			"SELECT p.userid, u.handle, COUNT(*) AS n FROM ^posts p JOIN ^users u ON p.userid = u.userid " .
-			"WHERE p.flagcount > 0 AND p.type IN ('Q', 'A', 'C') AND p.userid IS NOT NULL GROUP BY p.userid, u.handle ORDER BY n DESC, u.handle"
-		);
-		return qa_db_read_all_assoc($result);
+		$where = qa_filtertags_flagged_where($params, ['filter_exclude_users']);
+		$rows = qa_db_read_all_assoc(qa_db_query_sub(
+			"SELECT p.userid, u.handle, COUNT(*) AS n FROM (SELECT userid FROM ^posts WHERE flagcount > 0 AND type IN ('Q', 'A', 'C')$where) p " .
+			"JOIN ^users u ON p.userid = u.userid GROUP BY p.userid, u.handle ORDER BY n DESC, u.handle"
+		), 'userid');
+		// excluded users stay listed (with 0) so they can be unticked
+		foreach (array_diff($excludedIds, array_keys($rows)) as $uid) {
+			$rows[$uid] = ['userid' => $uid, 'handle' => (string)qa_userid_to_handle($uid), 'n' => 0];
+		}
+		return array_values($rows);
 	}
 
 	function main_parts($content)
@@ -221,7 +226,7 @@ class qa_html_theme_layer extends qa_html_theme_base
 
 			// Row 4: Exclude users (admin/flagged only) - selection persisted in the browser via localStorage
 			if ($isAdminFlagged) {
-				$flaggedUsers = $this->get_flagged_post_users();
+				$flaggedUsers = $this->get_flagged_post_users($params, $excludeUserIds);
 
 				if (!empty($flaggedUsers)) {
 					$html .= '<div>';
