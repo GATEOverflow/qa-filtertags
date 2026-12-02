@@ -54,8 +54,8 @@ class qa_html_theme_layer extends qa_html_theme_base
 	private function get_flagged_post_users()
 	{
 		$result = qa_db_query_sub(
-			"SELECT DISTINCT p.userid, u.handle FROM ^posts p JOIN ^users u ON p.userid = u.userid " .
-			"WHERE p.flagcount > 0 AND p.type IN ('Q', 'A', 'C') AND p.userid IS NOT NULL ORDER BY u.handle"
+			"SELECT p.userid, u.handle, COUNT(*) AS n FROM ^posts p JOIN ^users u ON p.userid = u.userid " .
+			"WHERE p.flagcount > 0 AND p.type IN ('Q', 'A', 'C') AND p.userid IS NOT NULL GROUP BY p.userid, u.handle ORDER BY n DESC, u.handle"
 		);
 		return qa_db_read_all_assoc($result);
 	}
@@ -125,6 +125,9 @@ class qa_html_theme_layer extends qa_html_theme_base
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar a.qffb-btn{color:#ccc!important;border-color:#4a4a5a!important;background:#2a2a3e;}';
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar a.qffb-btn:hover{background:#2e2e42!important;}';
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar a.qffb-btn.qffb-active{background:#1a237e!important;color:#fff!important;border-color:#3949ab!important;}';
+			$html .= '[data-theme="dark"] #qffb-user-list{background:#16161f!important;border-color:#3a3a4a!important;color:#ddd;}';
+			$html .= '[data-theme="dark"] #qffb-user-search{background:#16161f!important;border-color:#4a4a5a!important;color:#ddd!important;}';
+			$html .= '[data-theme="dark"] .qffb-user-item{color:#ddd;}';
 			$html .= '</style>';
 
 			$html .= '<div class="qa-flagged-filter-bar" style="margin:0 0 18px;padding:14px 18px;background:#f8f9fa;border:1px solid #e0e0e0;border-radius:8px;position:relative;z-index:10;">';
@@ -197,7 +200,7 @@ class qa_html_theme_layer extends qa_html_theme_base
 						$handleHtml = qa_html($flaggedUser['handle']);
 						$checked = in_array($uid, $excludeUserIds) ? ' checked' : '';
 						$html .= '<label class="qffb-user-item" data-handle="' . strtolower($handleHtml) . '" style="font-size:.82em;display:flex;align-items:center;gap:4px;white-space:nowrap;">';
-						$html .= '<input type="checkbox" class="qffb-user-cb" value="' . $uid . '"' . $checked . ' onchange="qffbApplyExcluded()"> ' . $handleHtml;
+						$html .= '<input type="checkbox" class="qffb-user-cb" value="' . $uid . '"' . $checked . ' onchange="qffbApplyExcluded()"> ' . $handleHtml . ' <span style="opacity:.6">(' . (int)$flaggedUser['n'] . ')</span>';
 						$html .= '</label>';
 					}
 					$html .= '</div>';
