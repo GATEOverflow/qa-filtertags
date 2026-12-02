@@ -147,7 +147,7 @@ class qa_html_theme_layer extends qa_html_theme_base
 			// Row 3: Flag reason filter
 			$reasons = [
 				1 => 'Quality', 2 => 'Spam', 3 => 'Rude',
-				4 => 'Needs Edit', 5 => 'Duplicate', 6 => 'Copied', 7 => 'Prohibited', 100 => 'Not Wrong'
+				4 => 'Needs Edit', 5 => 'Duplicate', 6 => 'Copied', 7 => 'Prohibited', 100 => 'Not Wrong', 101 => 'Not Bad'
 			];
 			$html .= '<div style="margin-bottom:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">';
 			$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Reason:</span>';
