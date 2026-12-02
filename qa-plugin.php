@@ -46,10 +46,6 @@
 				$w[] = 'postid IN (SELECT postid FROM ^flagreasons WHERE reasonid=' . (int)$reason . ')';
 			}
 		}
-		$ids = array_filter(array_map('intval', explode(',', (string)($params['filter_exclude_users'] ?? ''))));
-		if ($ids && !in_array('filter_exclude_users', $skip, true)) {
-			$w[] = 'IFNULL(userid,0) NOT IN (' . implode(',', $ids) . ')';
-		}
 		// user filter: one handle matched as question owner (default), post author or flagger; an unknown handle matches nothing
 		$handle = trim((string)($params['filter_user'] ?? ''));
 		if ($handle !== '' && !in_array('filter_user', $skip, true)) {

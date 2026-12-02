@@ -51,20 +51,6 @@ class qa_html_theme_layer extends qa_html_theme_base
 		);
 	}
 
-	private function get_flagged_post_users(array $params, array $excludedIds)
-	{
-		$where = qa_filtertags_flagged_where($params, ['filter_exclude_users']);
-		$rows = qa_db_read_all_assoc(qa_db_query_sub(
-			"SELECT p.userid, u.handle, COUNT(*) AS n FROM (SELECT userid FROM ^posts WHERE flagcount > 0 AND type IN ('Q', 'A', 'C')$where) p " .
-			"JOIN ^users u ON p.userid = u.userid GROUP BY p.userid, u.handle ORDER BY n DESC, u.handle"
-		), 'userid');
-		// excluded users stay listed (with 0) so they can be unticked
-		foreach (array_diff($excludedIds, array_keys($rows)) as $uid) {
-			$rows[$uid] = ['userid' => $uid, 'handle' => (string)qa_userid_to_handle($uid), 'n' => 0];
-		}
-		return array_values($rows);
-	}
-
 	function main_parts($content)
 	{
 		// Add filter toolbar on admin/flagged and flagged/user/* pages
@@ -76,18 +62,12 @@ class qa_html_theme_layer extends qa_html_theme_base
 			$currentPublic = qa_get('filter_public');
 			$currentType = qa_get('filter_type');
 			$currentReason = qa_get('filter_reason');
-			$currentExcludeUsers = qa_get('filter_exclude_users');
-			$excludeUserIds = array();
-			if ($currentExcludeUsers) {
-				$excludeUserIds = array_values(array_filter(array_map('intval', explode(',', $currentExcludeUsers))));
-			}
 
 			// Build current params to preserve across filter changes
 			$params = [];
 			if ($currentPublic) $params['filter_public'] = '1';
 			if ($currentType) $params['filter_type'] = $currentType;
 			if ($currentReason) $params['filter_reason'] = $currentReason;
-			if (!empty($excludeUserIds)) $params['filter_exclude_users'] = implode(',', $excludeUserIds);
 			$userFilters = ['filter_user' => 1, 'filter_umode' => 1, 'filter_uexclude' => 1];
 			if ($isAdminFlagged && trim((string)qa_get('filter_user')) !== '') {
 				$params['filter_user'] = trim((string)qa_get('filter_user'));
@@ -136,8 +116,6 @@ class qa_html_theme_layer extends qa_html_theme_base
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar a.qffb-btn{color:#ccc!important;border-color:#4a4a5a!important;background:#2a2a3e;}';
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar a.qffb-btn:hover{background:#2e2e42!important;}';
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar a.qffb-btn.qffb-active{background:#1a237e!important;color:#fff!important;border-color:#3949ab!important;}';
-			$html .= '[data-theme="dark"] #qffb-user-list{background:#16161f!important;border-color:#3a3a4a!important;color:#ddd;}';
-			$html .= '[data-theme="dark"] #qffb-user-search{background:#16161f!important;border-color:#4a4a5a!important;color:#ddd!important;}';
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar .qffb-handle{background:#16161f!important;border-color:#4a4a5a!important;color:#ddd!important;}';
 			$html .= '[data-theme="dark"] .qa-flagged-filter-bar button.qffb-btn{color:#ccc!important;border-color:#4a4a5a!important;}';
 			$html .= '[data-theme="dark"] .qffb-user-item{color:#ddd;}';
@@ -224,46 +202,14 @@ class qa_html_theme_layer extends qa_html_theme_base
 				$html .= '</div>';
 			}
 
-			// Row 4: Exclude users (admin/flagged only) - selection persisted in the browser via localStorage
-			if ($isAdminFlagged) {
-				$flaggedUsers = $this->get_flagged_post_users($params, $excludeUserIds);
-
-				if (!empty($flaggedUsers)) {
-					$html .= '<div>';
-					$html .= '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">';
-					$html .= '<span class="qffb-label" style="font-size:.82em;color:#666;font-weight:500;min-width:70px;">Exclude Users:</span>';
-					$html .= '<input type="text" id="qffb-user-search" placeholder="Search users..." style="padding:5px 10px;border:1px solid #ccc;border-radius:6px;font-size:.82em;width:180px;" oninput="qffbFilterUsers()">';
-					$html .= '<a href="javascript:void(0)" onclick="qffbResetExcluded()" class="qffb-btn" style="' . $btnStyle . '">Reset</a>';
-					$html .= '</div>';
-					$html .= '<div id="qffb-user-list" style="max-height:140px;overflow-y:auto;border:1px solid #e0e0e0;border-radius:6px;padding:8px 12px;background:#fff;display:flex;flex-wrap:wrap;gap:4px 16px;">';
-					foreach ($flaggedUsers as $flaggedUser) {
-						$uid = (int)$flaggedUser['userid'];
-						$handleHtml = qa_html($flaggedUser['handle']);
-						$checked = in_array($uid, $excludeUserIds) ? ' checked' : '';
-						$html .= '<label class="qffb-user-item" data-handle="' . strtolower($handleHtml) . '" style="font-size:.82em;display:flex;align-items:center;gap:4px;white-space:nowrap;">';
-						$html .= '<input type="checkbox" class="qffb-user-cb" value="' . $uid . '"' . $checked . ' onchange="qffbApplyExcluded()"> ' . $handleHtml . ' <span style="opacity:.6">(' . (int)$flaggedUser['n'] . ')</span>';
-						$html .= '</label>';
-					}
-					$html .= '</div>';
-					$html .= '</div>';
-
-					$html .= '<script>';
-					$html .= 'function qffbGetParams(){return new URLSearchParams(window.location.search);}';
-					$html .= 'function qffbNavigate(p){p.delete("start");var qs=p.toString();window.location.href=window.location.pathname+(qs?("?"+qs):"");}';
-					$html .= 'function qffbFilterUsers(){var q=document.getElementById("qffb-user-search").value.toLowerCase();document.querySelectorAll(".qffb-user-item").forEach(function(item){item.style.display=item.getAttribute("data-handle").indexOf(q)>=0?"":"none";});}';
-					$html .= 'function qffbApplyExcluded(){var ids=[];document.querySelectorAll(".qffb-user-cb:checked").forEach(function(cb){ids.push(cb.value);});try{localStorage.setItem("qa_flagged_exclude_users",JSON.stringify(ids));}catch(e){}var p=qffbGetParams();if(ids.length)p.set("filter_exclude_users",ids.join(","));else p.delete("filter_exclude_users");qffbNavigate(p);}';
-					$html .= 'function qffbResetExcluded(){try{localStorage.removeItem("qa_flagged_exclude_users");}catch(e){}var p=qffbGetParams();p.delete("filter_exclude_users");qffbNavigate(p);}';
-					$html .= '(function(){try{var stored=localStorage.getItem("qa_flagged_exclude_users");var storedIds=stored?JSON.parse(stored):[];var p=qffbGetParams();var current=p.get("filter_exclude_users");var currentIds=current?current.split(","):[];var a=storedIds.slice().sort();var b=currentIds.slice().sort();if(JSON.stringify(a)!==JSON.stringify(b)){if(storedIds.length)p.set("filter_exclude_users",storedIds.join(","));else p.delete("filter_exclude_users");p.delete("start");window.location.replace(window.location.pathname+(p.toString()?("?"+p.toString()):""));}}catch(e){}})();';
-					$html .= '</script>';
-				}
-			}
-
 			$html .= '</div>';
+			// the removed exclude-users list kept its selection here; drop it so it cannot linger
+			$html .= '<script>try{localStorage.removeItem("qa_flagged_exclude_users");}catch(e){}</script>';
 
 			$this->output($html);
 
 			// Fix pagination for admin/flagged only (uses cached count; user page computes its own)
-			if ($isAdminFlagged && ($currentPublic || $currentType || $currentReason || !empty($excludeUserIds) || $currentSort || array_intersect_key($params, $userFilters))) {
+			if ($isAdminFlagged && ($currentPublic || $currentType || $currentReason || $currentSort || array_intersect_key($params, $userFilters))) {
 				$this->_flagged_filter_params = $params;
 			}
 		}
